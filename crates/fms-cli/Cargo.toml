@@ -1,0 +1,24 @@
+[package]
+name = "fms-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fms"
+path = "src/main.rs"
+
+[[bin]]
+name = "find-my-session"
+path = "src/bin/find_my_session.rs"
+
+[dependencies]
+clap.workspace = true
+fms-core = { path = "../fms-core" }
+fms-mcp = { path = "../fms-mcp" }
+serde_json.workspace = true
+shlex.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+tempfile.workspace = true

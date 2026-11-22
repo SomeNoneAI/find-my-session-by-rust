@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+
+# Thin Agent Skill entrypoint for the Rust `fms` binary.
+# Resolution order:
+#   1. $FMS_BIN (explicit override)
+#   2. Sibling packaged binary (`<skill>/scripts/fms-bin`)
+#   3. In-repo release/debug build (`../../../target/{release,debug}/fms`)
+#   4. Installed `fms` in PATH (`cargo install --path crates/fms-cli`)
+
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." 2>/dev/null && pwd || printf '')
+
+if [ -n "${FMS_BIN:-}" ] && [ -x "$FMS_BIN" ]; then
+    exec "$FMS_BIN" "$@"
+fi
+
+if [ -x "$SCRIPT_DIR/fms-bin" ]; then
+    exec "$SCRIPT_DIR/fms-bin" "$@"
+fi
+
+if [ -n "$REPO_ROOT" ]; then
+    if [ -x "$REPO_ROOT/target/release/fms" ]; then
+        exec "$REPO_ROOT/target/release/fms" "$@"
+    fi
+    if [ -x "$REPO_ROOT/target/debug/fms" ]; then
+        exec "$REPO_ROOT/target/debug/fms" "$@"
+    fi
+fi
+
+if command -v fms >/dev/null 2>&1; then
+    exec fms "$@"
+fi
+
+printf '%s\n' \
+    "error: native 'fms' binary not found." \
+    "Build or install it first:" \
+    "  cargo install --path crates/fms-cli --locked" \
+    "or:" \
+    "  cargo build --release" >&2
+exit 127
