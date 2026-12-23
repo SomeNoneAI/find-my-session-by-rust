@@ -652,6 +652,7 @@ impl Digest {
 
 fn load_wire(summary: &SessionSummary, wire: &Path) -> SessionDetail {
     let mut digest = Digest::from_summary(summary, true);
+    let mut loop_text_found = false;
     for record in iter_file_records(wire) {
         let timestamp = record.get("time").and_then(parse_timestamp);
         digest.observe_time(timestamp);
@@ -664,10 +665,19 @@ fn load_wire(summary: &SessionSummary, wire: &Path) -> SessionDetail {
             }
             continue;
         }
+        if kind == Some("context.append_loop_event") {
+            if let Some(text) = super::parser::loop_assistant_text(&record) {
+                loop_text_found = true;
+                digest.push_assistant_text(text, timestamp);
+            }
+            continue;
+        }
         if kind == Some("agent.message.appended") {
             if let Some(turn) = assistant_turn(&record) {
-                for text in turn.texts {
-                    digest.push_assistant_text(text, timestamp);
+                if !loop_text_found {
+                    for text in turn.texts {
+                        digest.push_assistant_text(text, timestamp);
+                    }
                 }
                 for tool in turn.tools {
                     digest.push_tool(&tool.name, &tool.args, timestamp);

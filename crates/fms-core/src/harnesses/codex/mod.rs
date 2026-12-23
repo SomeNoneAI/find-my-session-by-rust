@@ -1,5 +1,6 @@
 //! ChatGPT Codex desktop, IDE, and CLI rollouts share `~/.codex`.
 
+mod live;
 mod loader;
 mod parser;
 mod stitch;
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::FmsResult;
 use crate::harnesses::HarnessAdapter;
+use crate::live::{LiveScanOptions, LiveSession};
 use crate::models::{SessionDetail, SessionSummary, UserPrompt};
 
 pub const NAME: &str = "codex";
@@ -77,6 +79,10 @@ impl HarnessAdapter for CodexAdapter {
             "resume".to_string(),
             summary.session_id.clone(),
         ])
+    }
+
+    fn live_scan(&self, opts: &LiveScanOptions) -> FmsResult<Vec<LiveSession>> {
+        live::live_scan(self, opts)
     }
 }
 

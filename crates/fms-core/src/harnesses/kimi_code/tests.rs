@@ -1264,3 +1264,102 @@ fn corrupt_state_and_bad_wire_bytes_are_skipped() {
         assert_eq!(detail.turn_count, 1);
     });
 }
+
+#[test]
+fn loop_assistant_text_is_extracted_and_deduped_against_legacy() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = session_dir(dir.path(), "wd", "bbbbbbbb-0000-4000-8000-0000000000bb");
+    write_text(
+        &session.join("state.json"),
+        &json!({"title": "Loop assistant events"}).to_string(),
+    );
+    write_lines(
+        &wire_path(&session),
+        &[
+            wire_prompt("2026-12-07T08:00:00Z", "p-1", "Check loop text", false),
+            json!({
+                "type": "context.append_loop_event",
+                "time": "2026-12-07T08:00:01Z",
+                "event": {
+                    "type": "content.part",
+                    "part": { "type": "text", "text": "Loop answer" }
+                }
+            }),
+            json!({
+                "type": "context.append_loop_event",
+                "time": "2026-12-07T08:00:02Z",
+                "event": {
+                    "type": "content.part",
+                    "part": { "type": "think", "text": "Hidden thought" }
+                }
+            }),
+            json!({
+                "type": "agent.message.appended",
+                "time": "2026-12-07T08:00:03Z",
+                "message": { "message": {
+                    "role": "assistant",
+                    "content": [{ "type": "text", "text": "Legacy duplicate" }],
+                    "toolCalls": [{ "name": "Read", "arguments": { "path": "src/lib.rs" } }]
+                }}
+            }),
+        ],
+    );
+    lock_home(dir.path(), |adapter| {
+        let summary = adapter.summarize(&wire_path(&session)).unwrap();
+        let detail = adapter.load(&summary).unwrap();
+        assert_eq!(detail.exchanges.len(), 1);
+        assert_eq!(detail.exchanges[0].assistant_texts, vec!["Loop answer"]);
+        assert_eq!(detail.tool_counts.get("Read"), Some(&1));
+    });
+}
+
+#[test]
+fn live_scan_checks_wire_substance_and_prefers_wire_timestamp() {
+    use crate::live::{LivePhase, LiveScanOptions, LiveSignalKind};
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let sid_live = "cccccccc-0000-4000-8000-0000000000cc";
+    let sid_empty = "dddddddd-0000-4000-8000-0000000000dd";
+
+    let live_dir = session_dir(dir.path(), "wd-1", sid_live);
+    write_text(
+        &live_dir.join("state.json"),
+        &json!({
+            "title": "Kimi live task",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "clientKind": "desktop",
+            "cwd": "/Users/example/kimi-proj"
+        })
+        .to_string(),
+    );
+    write_lines(
+        &wire_path(&live_dir),
+        &[
+            wire_prompt("2026-12-20T10:00:00Z", "p1", "Run build", true),
+            json!({
+                "type": "context.append_loop_event",
+                "time": "2026-12-20T10:05:00Z",
+                "event": { "type": "tool.call", "toolCallId": "tc1", "name": "Bash" }
+            }),
+        ],
+    );
+
+    // Non-substantive metadata-only wire must be skipped
+    let empty_dir = session_dir(dir.path(), "wd-1", sid_empty);
+    write_text(
+        &empty_dir.join("state.json"),
+        &json!({"title": "Empty"}).to_string(),
+    );
+    write_lines(&wire_path(&empty_dir), &[json!({"type": "metadata"})]);
+
+    lock_home(dir.path(), |adapter| {
+        let sessions = adapter.live_scan(&LiveScanOptions::default()).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].session_id, sid_live);
+        assert_eq!(sessions[0].form, "gui");
+        assert_eq!(sessions[0].phase, LivePhase::Running);
+        assert_eq!(sessions[0].signal.kind, LiveSignalKind::ToolRunning);
+        // Wire timestamp (2026-12-20) beats stale state.updatedAt (2026-01-01)
+        assert!(sessions[0].last_activity_at_ms > 1_780_000_000_000);
+    });
+}

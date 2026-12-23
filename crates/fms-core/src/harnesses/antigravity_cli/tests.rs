@@ -50,6 +50,7 @@ const READY_ORDER: &[&str] = &[
     "qoder",
     "codebuddy-cn",
     "kimi-code",
+    "kiro",
     "zcode",
     "codearts-agent",
     "workbuddy",

@@ -4,6 +4,7 @@
 //! set) are subagent runs and are never listed.
 
 mod db;
+mod live;
 mod loader;
 mod parser;
 mod store;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::FmsResult;
 use crate::harnesses::HarnessAdapter;
+use crate::live::{LiveScanOptions, LiveSession};
 use crate::models::{SessionDetail, SessionSummary, UsageSummary, UserPrompt};
 
 pub const NAME: &str = "opencode";
@@ -139,5 +141,9 @@ impl HarnessAdapter for OpenCodeAdapter {
 
     fn owns(&self, path: &Path) -> bool {
         store::owns(path)
+    }
+
+    fn live_scan(&self, opts: &LiveScanOptions) -> FmsResult<Vec<LiveSession>> {
+        live::live_scan(opts)
     }
 }

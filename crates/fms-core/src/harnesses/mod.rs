@@ -12,6 +12,7 @@ pub mod deepseek;
 pub mod gemini_cli;
 pub mod grok_build;
 pub mod kimi_code;
+pub mod kiro;
 pub mod minimax_code;
 pub mod omp;
 pub mod opencode;
@@ -28,6 +29,7 @@ pub mod zcode;
 use std::path::{Path, PathBuf};
 
 use crate::error::FmsResult;
+use crate::live::{default_live_scan, LiveScanOptions, LiveSession};
 use crate::models::{SessionDetail, SessionSummary, UsageSummary, UserPrompt};
 use crate::util::file_contains_all;
 
@@ -100,5 +102,9 @@ pub trait HarnessAdapter: Send + Sync {
             }
         }
         false
+    }
+
+    fn live_scan(&self, opts: &LiveScanOptions) -> FmsResult<Vec<LiveSession>> {
+        default_live_scan(self, opts)
     }
 }

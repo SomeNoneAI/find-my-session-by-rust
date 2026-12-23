@@ -8,6 +8,7 @@
 //! rows should be read.
 
 mod db;
+mod live;
 mod loader;
 mod parser;
 mod store;
@@ -15,6 +16,7 @@ mod store;
 use std::path::{Path, PathBuf};
 
 use crate::error::FmsResult;
+use crate::live::{LiveScanOptions, LiveSession};
 use crate::models::{SessionDetail, SessionSummary, UserPrompt};
 
 /// Edition-specific names and store switches. All fields are static so an
@@ -78,6 +80,10 @@ impl FamilyAdapter {
 
     pub fn contains(&self, summary: &SessionSummary, tokens: &[String]) -> bool {
         loader::contains(self.config, summary, tokens)
+    }
+
+    pub fn live_scan(&self, opts: &LiveScanOptions) -> FmsResult<Vec<LiveSession>> {
+        live::live_scan(self.config, opts)
     }
 }
 

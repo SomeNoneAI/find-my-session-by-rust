@@ -1016,3 +1016,76 @@ fn missing_database_lists_nothing() {
         assert!(search(&[], false, true).is_empty());
     });
 }
+
+#[test]
+fn live_scan_detects_running_tool_in_session_v2() {
+    use crate::live::{LivePhase, LiveScanOptions, LiveSignalKind};
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let home = tmp.path().join("oc-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let db = home.join("opencode.db");
+    {
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2 (
+                id TEXT PRIMARY KEY,
+                parent_id TEXT,
+                directory TEXT,
+                title TEXT,
+                version TEXT,
+                time_created INTEGER,
+                time_updated INTEGER,
+                time_archived INTEGER
+            );
+            CREATE TABLE message (
+                id TEXT PRIMARY KEY,
+                session_id TEXT,
+                time_created INTEGER,
+                data TEXT
+            );
+            CREATE TABLE part (
+                id TEXT PRIMARY KEY,
+                message_id TEXT,
+                session_id TEXT,
+                time_created INTEGER,
+                data TEXT
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_v2 VALUES ('ses_live1', NULL, '/Users/example/oc', 'OpenCode live', '2.3.0', 1766224800000, 1766224900000, NULL)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message VALUES ('msg_1', 'ses_live1', 1766224850000, '{\"role\":\"assistant\"}')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO part VALUES ('part_1', 'msg_1', 'ses_live1', 1766224860000, '{\"type\":\"tool\",\"tool\":\"bash\",\"state\":{\"status\":\"running\"}}')",
+            [],
+        )
+        .unwrap();
+    }
+
+    with_home(&home, |adapter| {
+        let sessions = adapter.live_scan(&LiveScanOptions::default()).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].session_id, "live1");
+        assert_eq!(sessions[0].phase, LivePhase::Running);
+        assert_eq!(sessions[0].signal.kind, LiveSignalKind::ToolRunning);
+        assert_eq!(sessions[0].signal.tool_name.as_deref(), Some("bash"));
+        assert_eq!(
+            sessions[0].resume_argv.as_deref(),
+            Some(
+                &[
+                    "opencode".to_string(),
+                    "--session".to_string(),
+                    "ses_live1".to_string()
+                ][..]
+            )
+        );
+    });
+}

@@ -324,6 +324,25 @@ pub(super) struct AssistantTurn {
     pub tools: Vec<ToolUse>,
 }
 
+pub(super) fn loop_assistant_text(record: &Map<String, Value>) -> Option<String> {
+    if record.get("type").and_then(Value::as_str) != Some("context.append_loop_event") {
+        return None;
+    }
+    let event = record.get("event").and_then(Value::as_object)?;
+    if event.get("type").and_then(Value::as_str) != Some("content.part") {
+        return None;
+    }
+    let part = event.get("part").and_then(Value::as_object)?;
+    if part.get("type").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    let text = part.get("text").and_then(Value::as_str)?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(block_text(text, MAX_ASSISTANT_CHARS))
+}
+
 pub(super) fn assistant_turn(record: &Map<String, Value>) -> Option<AssistantTurn> {
     if record.get("type").and_then(Value::as_str) != Some("agent.message.appended") {
         return None;

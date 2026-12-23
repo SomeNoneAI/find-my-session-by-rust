@@ -45,6 +45,7 @@ def export_fixtures(py_repo: Path, output: Path) -> Path:
     kimi_home = cli_support._copy_fixture_home(
         cli_support.FIXTURE_KIMI_HOME, root / "kimi-home"
     )
+    kiro_home = cli_support.build_kiro_home(root / "kiro-home")
     zcode_home = cli_support.build_zcode_home(root / "zcode-home")
     zcode_app_db = zcode_home / "v2" / "tasks-index.sqlite"
 
@@ -102,6 +103,7 @@ def export_fixtures(py_repo: Path, output: Path) -> Path:
         "FMS_QODER_CN_HOME": str(cn_home),
         "FMS_QODER_HOME": str(qoder_home),
         "FMS_KIMI_CODE_HOME": str(kimi_home),
+        "FMS_KIRO_HOME": str(kiro_home),
         "FMS_ZCODE_HOME": str(zcode_home),
         "FMS_CODEARTS_HOME": str(codearts_home),
         "FMS_WORKBUDDY_HOME": str(workbuddy_home),

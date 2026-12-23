@@ -1194,3 +1194,155 @@ fn index_epoch_is_the_updated_time_when_records_have_none() {
         );
     });
 }
+
+#[test]
+fn live_scan_reads_sqlite_and_multi_mb_backward_lifecycle() {
+    use crate::live::{LivePhase, LiveScanOptions, LiveSignalKind};
+    use rusqlite::Connection;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let rollout_desktop = dir.path().join("sessions/2026/12/20/rollout-desktop.jsonl");
+    let rollout_cli = dir.path().join("sessions/2026/12/20/rollout-cli.jsonl");
+    std::fs::create_dir_all(rollout_desktop.parent().unwrap()).unwrap();
+
+    // Write > 2.2 MB rollout where `task_started` is well before the 16KB tail
+    let mut big = String::new();
+    big.push_str(
+        &json!({
+            "type": "event_msg",
+            "timestamp": "2026-12-20T10:00:00Z",
+            "payload": { "type": "task_started", "turn_id": "turn_big" }
+        })
+        .to_string(),
+    );
+    big.push('\n');
+    let pad = json!({
+        "type": "response_item",
+        "timestamp": "2026-12-20T10:00:05Z",
+        "payload": { "type": "message", "role": "assistant", "content": "x".repeat(800) }
+    })
+    .to_string();
+    while big.len() < 2_200_000 {
+        big.push_str(&pad);
+        big.push('\n');
+    }
+    // Even if custom_tool_call says status="completed" on the call message itself, no output arrived
+    big.push_str(
+        &json!({
+            "type": "response_item",
+            "timestamp": "2026-12-20T10:01:00Z",
+            "payload": { "type": "custom_tool_call", "call_id": "call_1", "name": "exec_command", "status": "completed" }
+        })
+        .to_string(),
+    );
+    big.push('\n');
+    std::fs::write(&rollout_desktop, big).unwrap();
+
+    // CLI thread with completed turn and prose mentioning "permission" (must NOT false-positive!)
+    let cli_lines = [
+        json!({
+            "type": "event_msg",
+            "timestamp": "2026-12-20T09:00:00Z",
+            "payload": { "type": "task_started", "turn_id": "turn_cli" }
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-12-20T09:00:10Z",
+            "payload": { "type": "message", "role": "assistant", "content": "Checking permission logic in src." }
+        }),
+        json!({
+            "type": "event_msg",
+            "timestamp": "2026-12-20T09:01:00Z",
+            "payload": { "type": "task_complete", "turn_id": "turn_cli", "last_agent_message": "Done" }
+        }),
+    ];
+    std::fs::write(
+        &rollout_cli,
+        cli_lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+
+    let db_path = dir.path().join("state_5.sqlite");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "CREATE TABLE threads (
+                id TEXT PRIMARY KEY,
+                title TEXT,
+                name TEXT,
+                cwd TEXT,
+                rollout_path TEXT,
+                source TEXT,
+                thread_source TEXT,
+                archived INTEGER,
+                updated_at_ms INTEGER,
+                preview TEXT,
+                cli_version TEXT,
+                originator TEXT
+            )",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO threads VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            rusqlite::params![
+                "th-desktop",
+                "Big active turn",
+                "",
+                "/Users/example/app",
+                rollout_desktop.to_string_lossy().to_string(),
+                "desktop",
+                "user",
+                0i64,
+                1766224860000i64,
+                "Running",
+                "0.1.0",
+                "Codex Desktop"
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO threads VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            rusqlite::params![
+                "th-cli",
+                "CLI permission discussion",
+                "",
+                "/Users/example/cli",
+                rollout_cli.to_string_lossy().to_string(),
+                "cli",
+                "user",
+                0i64,
+                1766221260000i64,
+                "Done",
+                "0.1.0",
+                "codex-tui"
+            ],
+        )
+        .unwrap();
+    }
+
+    lock_home(dir.path(), |adapter| {
+        let sessions = adapter.live_scan(&LiveScanOptions::default()).unwrap();
+        assert_eq!(sessions.len(), 2);
+
+        let desk = sessions
+            .iter()
+            .find(|s| s.session_id == "th-desktop")
+            .unwrap();
+        assert_eq!(desk.form, "gui");
+        assert_eq!(desk.phase, LivePhase::Running);
+        assert!(desk.unfinished);
+        assert_eq!(desk.signal.kind, LiveSignalKind::ToolRunning);
+
+        let cli = sessions.iter().find(|s| s.session_id == "th-cli").unwrap();
+        assert_eq!(cli.form, "cli");
+        assert_eq!(cli.phase, LivePhase::Done);
+        assert!(!cli.unfinished);
+        assert!(!cli.has_pending_approval);
+    });
+}

@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.3"
 edition = "2021"
 license = "MIT"
 rust-version = "1.80"
@@ -18,7 +18,7 @@ clap = { version = "4", features = ["derive"] }
 dirs = "5"
 rayon = "1"
 regex = "1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 ruzstd = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

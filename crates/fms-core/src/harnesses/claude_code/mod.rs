@@ -1,5 +1,6 @@
 //! Claude Code CLI and IDE transcripts share one local store.
 
+mod live;
 mod loader;
 mod parser;
 mod store;
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::FmsResult;
 use crate::harnesses::HarnessAdapter;
+use crate::live::{LiveScanOptions, LiveSession};
 use crate::models::{SessionDetail, SessionSummary, UsageSummary, UserPrompt};
 
 pub const NAME: &str = "claude-code";
@@ -67,5 +69,9 @@ impl HarnessAdapter for ClaudeCodeAdapter {
             "--resume".to_string(),
             summary.session_id.clone(),
         ])
+    }
+
+    fn live_scan(&self, opts: &LiveScanOptions) -> FmsResult<Vec<LiveSession>> {
+        live::live_scan(self, opts)
     }
 }

@@ -1356,3 +1356,116 @@ fn prompts_keep_timestamps_from_the_full_transcript() {
         assert_eq!(detail.summary.version, "");
     });
 }
+
+#[test]
+fn live_scan_respects_summary_idle_gate_and_step_permissions() {
+    use crate::live::{LivePhase, LiveScanOptions, LiveSignalKind};
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let home = tmp.path().join("ag-home");
+    std::fs::create_dir_all(home.join("conversations")).unwrap();
+
+    let idle_id = "11111111-1111-4111-8111-111111111111";
+    let perm_id = "22222222-2222-4222-8222-222222222222";
+
+    // Create transcript for idle session containing stale "需要你确认" text
+    let idle_tx = home
+        .join("brain")
+        .join(idle_id)
+        .join(".system_generated/logs/transcript.jsonl");
+    std::fs::create_dir_all(idle_tx.parent().unwrap()).unwrap();
+    std::fs::write(
+        &idle_tx,
+        json!({"kind": "PLANNER_RESPONSE", "text": "需要你确认是否继续"}).to_string() + "\n",
+    )
+    .unwrap();
+
+    // Create per-conversation DB for perm_id with non-empty permissions blob
+    {
+        let conn =
+            Connection::open(home.join("conversations").join(format!("{perm_id}.db"))).unwrap();
+        conn.execute("CREATE TABLE parent_references (id TEXT)", [])
+            .unwrap();
+        conn.execute(
+            "CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, permissions BLOB, error_details BLOB)",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO steps VALUES (1, 5, 1, X'0102', NULL)", [])
+            .unwrap();
+    }
+
+    // Create conversation_summaries.db
+    {
+        let conn = Connection::open(home.join("conversation_summaries.db")).unwrap();
+        conn.execute(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                preview TEXT,
+                step_count INTEGER,
+                last_modified_time TEXT,
+                workspace_uris TEXT,
+                status TEXT,
+                not_fully_idle INTEGER,
+                killed INTEGER,
+                parent_conversation_id TEXT,
+                nesting_depth INTEGER,
+                app_data_dir TEXT
+            )",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                idle_id,
+                "Idle session",
+                "All done",
+                4i64,
+                "2026-12-20 10:00:00+00:00",
+                "[\"file:///Users/example/my%20app\"]",
+                "CASCADE_RUN_STATUS_IDLE",
+                0i64,
+                0i64,
+                "",
+                0i64,
+                "antigravity"
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                perm_id,
+                "Needs approval",
+                "Waiting",
+                1i64,
+                "2026-12-20 10:05:00+00:00",
+                "[\"file:///Users/example/other\"]",
+                "CASCADE_RUN_STATUS_RUNNING",
+                1i64,
+                0i64,
+                "",
+                0i64,
+                "antigravity"
+            ],
+        )
+        .unwrap();
+    }
+
+    with_homes(&home, None, |adapter| {
+        let sessions = adapter.live_scan(&LiveScanOptions::default()).unwrap();
+        assert_eq!(sessions.len(), 2);
+
+        let idle = sessions.iter().find(|s| s.session_id == idle_id).unwrap();
+        assert_eq!(idle.phase, LivePhase::Done);
+        assert!(!idle.has_pending_approval);
+        assert_eq!(idle.cwd, "/Users/example/my app");
+
+        let perm = sessions.iter().find(|s| s.session_id == perm_id).unwrap();
+        assert_eq!(perm.phase, LivePhase::Waiting);
+        assert!(perm.has_pending_approval);
+        assert_eq!(perm.signal.kind, LiveSignalKind::Approval);
+    });
+}

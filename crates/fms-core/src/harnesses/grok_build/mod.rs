@@ -1,5 +1,6 @@
 //! Grok Build TUI, headless, and ACP sessions share `~/.grok/sessions`.
 
+mod live;
 mod loader;
 mod parser;
 mod store;
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::FmsResult;
 use crate::harnesses::HarnessAdapter;
+use crate::live::{LiveScanOptions, LiveSession};
 use crate::models::{SessionDetail, SessionSummary, UserPrompt};
 
 pub const NAME: &str = "grok-build";
@@ -72,5 +74,9 @@ impl HarnessAdapter for GrokBuildAdapter {
 
     fn contains(&self, summary: &SessionSummary, tokens: &[String]) -> FmsResult<bool> {
         Ok(loader::contains_tokens(summary, tokens))
+    }
+
+    fn live_scan(&self, opts: &LiveScanOptions) -> FmsResult<Vec<LiveSession>> {
+        live::live_scan(self, opts)
     }
 }

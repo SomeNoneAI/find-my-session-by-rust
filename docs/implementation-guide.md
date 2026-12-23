@@ -1,6 +1,6 @@
 # `find-my-session-by-rust` 详尽实现文档
 
-> 本文档面向独立仓库 **`find-my-session-by-rust`**，完整承接原 Python 实现（`find-my-session` v0.2.1）除 Web UI（`fms_ui`）之外的全部能力，包括 `fms` CLI（命令行工具）、`fms mcp` / `find-my-session` MCP（Model Context Protocol，模型上下文协议）服务、全部 22 个已上线 Harness（编程 Agent 工具）适配器，以及面向 Agent 的 Skill 对接能力。
+> 本文档面向独立仓库 **`find-my-session-by-rust`**，完整承接原 Python 实现（`find-my-session` v0.2.3）除 Web UI（`fms_ui`）之外的全部能力，包括 `fms` CLI（命令行工具）、`fms mcp` / `find-my-session` MCP（Model Context Protocol，模型上下文协议）服务、全部 23 个已上线 Harness（编程 Agent 工具）适配器、只读实时态 API（`fms_core::live` + `fms_core::cache`，规范见 `docs/live-status.md`），以及面向 Agent 的 Skill 对接能力。
 
 ## 已确认的关键架构决策
 
@@ -22,7 +22,8 @@
 | 核心查询/解析/渲染/诊断引擎 | **包含** | `service.py`, `search.py`, `render.py`, `diagnostics.py`, `fingerprint.py`, `util.py` | 格式无关，不混入特定工具逻辑 |
 | CLI（9 个子命令） | **包含** | `core/fms_lib/cli.py` | `harnesses` / `search` / `latest` / `show` / `prompts` / `stats` / `resume` / `doctor` / `mcp` |
 | MCP Stdio Server（7 个工具） | **包含** | `core/fms_lib/mcp.py` | JSON-RPC 2.0 换行分帧，双入口 `fms mcp` 与 `find-my-session` |
-| 22 个已上线 + 1 个计划中 Harness | **包含** | `registry.py`, `harnesses/*.py` | 全部适配逻辑下沉到各 adapter 模块 |
+| 23 个已上线 + 1 个计划中 Harness | **包含** | `registry.py`, `harnesses/*.py` | 全部适配逻辑下沉到各 adapter 模块（含 `kiro`） |
+| 只读实时态与 WAL 感知缓存 | **包含** | `docs/live-status.md` | `fms_core::live` 与 `fms_core::cache`，供上层桌面/Web UI 复用 |
 | Agent Skill 包装层 | **包含** | `SKILL.md`, `references/*.md` | 纯文本参考文档 + 调用 Rust 二进制 |
 | 本地 Web 面板（`fms_ui`） | **明确排除** | `fms_ui/*` | 本项目不包含 HTTP 服务与前端 |
 
@@ -120,7 +121,7 @@ find-my-session-by-rust/
 | --- | --- | --- |
 | CLI 解析 | `clap`（`derive`） | 声明式定义 9 个子命令、类型校验与帮助文档 |
 | JSON 序列化/解析 | `serde` + `serde_json` | 强类型契约输出 + `Value` 灵活解析 22 种弱结构脏日志 |
-| SQLite 只读访问 | `rusqlite`（`bundled`） | 内置 SQLite，杜绝宿主机版本差异 |
+| SQLite 只读访问 | `rusqlite`（`bundled`，`0.43`） | 内置 SQLite，杜绝宿主机版本差异 |
 | Zstd 流式解码 | `ruzstd` | **纯 Rust**，零 C 依赖，交叉编译零摩擦 |
 | 并行扫描 | `rayon` | 突破 GIL，真多核并行执行 `summarize()` |
 | 时间与时区 | `chrono`（`clock`） | UTC ISO 8601、本地时区格式化、`YYYY-MM-DD` 本地午夜转 UTC |

@@ -860,3 +860,118 @@ fn corrupt_utf8_lines_are_skipped_and_deep_search_ignores_side_files() {
         }
     });
 }
+
+#[test]
+fn live_scan_detects_unanswered_and_answered_ask_user() {
+    use crate::live::{LivePhase, LiveScanOptions, LiveSignalKind};
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let cwd = "/Users/example/demo";
+    let encoded = super::live::encode_cwd(cwd);
+    let proj_dir = tmp.path().join("projects").join(&encoded);
+
+    // Session 1: unanswered AskUserQuestion
+    let sid_ask = "11111111-1111-4111-8111-111111111111";
+    write_jsonl(
+        &proj_dir.join(format!("{sid_ask}.jsonl")),
+        &[json!({
+            "type": "assistant",
+            "timestamp": "2026-12-20T10:00:00Z",
+            "message": {
+                "role": "assistant",
+                "content": [{
+                    "type": "tool_use",
+                    "id": "tu_ask_1",
+                    "name": "AskUserQuestion",
+                    "input": {
+                        "question": "Pick deployment mode",
+                        "options": [
+                            {"id": "a", "label": "Canary"},
+                            {"id": "b", "label": "Full"}
+                        ]
+                    }
+                }]
+            }
+        })],
+    );
+    std::fs::create_dir_all(tmp.path().join("sessions")).unwrap();
+    std::fs::write(
+        tmp.path().join("sessions").join("1001.json"),
+        json!({
+            "pid": 1001,
+            "sessionId": sid_ask,
+            "cwd": cwd,
+            "startedAt": 1766224800000i64,
+            "title": "Ask session"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Session 2: AskUserQuestion already answered by tool_result -> AssistantIdle / Done
+    let sid_done = "22222222-2222-4222-8222-222222222222";
+    write_jsonl(
+        &proj_dir.join(format!("{sid_done}.jsonl")),
+        &[
+            json!({
+                "type": "assistant",
+                "timestamp": "2026-12-20T09:50:00Z",
+                "message": {
+                    "role": "assistant",
+                    "content": [{
+                        "type": "tool_use",
+                        "id": "tu_ask_2",
+                        "name": "AskUserQuestion",
+                        "input": {"question": "Which branch?"}
+                    }]
+                }
+            }),
+            json!({
+                "type": "user",
+                "timestamp": "2026-12-20T09:51:00Z",
+                "message": {
+                    "role": "user",
+                    "content": [{
+                        "type": "tool_result",
+                        "tool_use_id": "tu_ask_2",
+                        "content": "main"
+                    }]
+                }
+            }),
+            json!({
+                "type": "assistant",
+                "timestamp": "2026-12-20T09:52:00Z",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Finished merging to main."}]
+                }
+            }),
+        ],
+    );
+    std::fs::write(
+        tmp.path().join("sessions").join("1002.json"),
+        json!({
+            "pid": 1002,
+            "sessionId": sid_done,
+            "cwd": cwd,
+            "startedAt": 1766224200000i64,
+            "title": "Done session"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    with_env(Some(tmp.path().to_str().unwrap()), |adapter| {
+        let sessions = adapter.live_scan(&LiveScanOptions::default()).unwrap();
+        let ask = sessions.iter().find(|s| s.session_id == sid_ask).unwrap();
+        assert_eq!(ask.phase, LivePhase::Action);
+        assert_eq!(ask.signal.kind, LiveSignalKind::AskUser);
+        assert_eq!(ask.signal.options.len(), 2);
+        assert_eq!(ask.pid, Some(1001));
+
+        let done = sessions.iter().find(|s| s.session_id == sid_done).unwrap();
+        assert_eq!(done.phase, LivePhase::Done);
+        assert_eq!(done.signal.kind, LiveSignalKind::AssistantIdle);
+        assert!(!done.unfinished);
+    });
+}

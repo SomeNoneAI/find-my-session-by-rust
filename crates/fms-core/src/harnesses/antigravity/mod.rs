@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::error::FmsResult;
 use crate::harnesses::antigravity_family::{FamilyAdapter, FamilyConfig};
 use crate::harnesses::HarnessAdapter;
+use crate::live::{LiveScanOptions, LiveSession};
 use crate::models::{SessionDetail, SessionSummary, UserPrompt};
 
 pub const NAME: &str = "antigravity";
@@ -83,5 +84,9 @@ impl HarnessAdapter for AntigravityAdapter {
 
     fn contains(&self, summary: &SessionSummary, tokens: &[String]) -> FmsResult<bool> {
         Ok(family().contains(summary, tokens))
+    }
+
+    fn live_scan(&self, opts: &LiveScanOptions) -> FmsResult<Vec<LiveSession>> {
+        family().live_scan(opts)
     }
 }

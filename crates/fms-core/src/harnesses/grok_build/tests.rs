@@ -1478,3 +1478,81 @@ fn edited_file_cap_does_not_revive_an_evicted_path() {
         assert!(paths.iter().all(|path| !path.ends_with("f00.txt")));
     });
 }
+
+#[test]
+fn live_scan_filters_hidden_and_subagents_and_reads_active_pid() {
+    use crate::live::{LivePhase, LiveScanOptions, LiveSignalKind};
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let sessions_dir = dir.path().join("sessions").join("%2FUsers%2Fexample%2Fapp");
+
+    // Active visible session with open tool call
+    let active_dir = sessions_dir.join("grok-live-1");
+    std::fs::create_dir_all(&active_dir).unwrap();
+    std::fs::write(
+        active_dir.join("summary.json"),
+        json!({
+            "info": { "id": "grok-live-1", "cwd": "/Users/example/app" },
+            "generated_title": "Live Grok task",
+            "num_messages": 2,
+            "updated_at": "2026-12-20T10:00:00Z"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        active_dir.join("updates.jsonl"),
+        json!({
+            "method": "session/update",
+            "timestamp": "2026-12-20T10:01:00Z",
+            "params": { "update": { "sessionUpdate": "tool_call", "title": "run_terminal_command", "status": "running" } }
+        })
+        .to_string()
+            + "\n",
+    )
+    .unwrap();
+
+    // Hidden session (must be excluded)
+    let hidden_dir = sessions_dir.join("grok-hidden");
+    std::fs::create_dir_all(&hidden_dir).unwrap();
+    std::fs::write(
+        hidden_dir.join("summary.json"),
+        json!({
+            "info": { "id": "grok-hidden", "cwd": "/Users/example/app" },
+            "hidden": true,
+            "num_messages": 1
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Subagent session (must be excluded)
+    let sub_dir = sessions_dir.join("grok-sub");
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(
+        sub_dir.join("summary.json"),
+        json!({
+            "info": { "id": "grok-sub", "cwd": "/Users/example/app" },
+            "session_kind": "subagent_worker",
+            "num_messages": 1
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(sub_dir.join("updates.jsonl"), "{}\n").unwrap();
+
+    std::fs::write(
+        dir.path().join("active_sessions.json"),
+        json!([{ "session_id": "grok-live-1", "pid": 4242 }]).to_string(),
+    )
+    .unwrap();
+
+    lock_home(dir.path(), |adapter| {
+        let sessions = adapter.live_scan(&LiveScanOptions::default()).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].session_id, "grok-live-1");
+        assert_eq!(sessions[0].pid, Some(4242));
+        assert_eq!(sessions[0].phase, LivePhase::Running);
+        assert_eq!(sessions[0].signal.kind, LiveSignalKind::ToolRunning);
+    });
+}

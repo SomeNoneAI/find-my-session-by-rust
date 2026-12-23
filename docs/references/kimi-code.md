@@ -107,11 +107,12 @@ Prompt records carry `agentId`. Only absent, `main`, or `agentId == "main"` reco
 
 | `type` | Purpose |
 | --- | --- |
-| `metadata` | Protocol version and creation time. |
+| `metadata` | Protocol version and creation time. Current records can also carry `min_protocol_version`. |
 | `profile.bind` | Tool list and `modelAlias`. Used as a model fallback. |
 | `turn.prompt` | A human prompt when `origin.kind == "user"`. |
 | `turn.steer` | A human steering message when `origin.kind == "user"`. |
-| `agent.message.appended` | Assistant or tool-result message. Assistant content blocks are `think` or `text`; tool calls are in `message.message.toolCalls`. |
+| `context.append_loop_event` | Loop activity in `event`. Assistant text is in `event.part.text` when `event.type == "content.part"` and `event.part.type == "text"`; `think` parts are ignored. |
+| `agent.message.appended` | Legacy assistant or tool-result message. Assistant content blocks are `think` or `text`; tool calls are in `message.message.toolCalls`. |
 | `tools.update_store` | Tool state. `key == "todo"` replaces the todo list. |
 | `context.apply_compaction` | Compaction. `summary` is preferred over `contextSummary`. |
 | `llm.request` | Model name for the request. Used as the primary model source. |
@@ -119,6 +120,8 @@ Prompt records carry `agentId`. Only absent, `main`, or `agentId == "main"` reco
 | `file_history.tracked` | File change tracking. Not used; edits are derived from tool calls. |
 
 `agent.message.appended` wraps the actual message in `message.message`. Records with `message.message.role == "user"` are tool results or injected context, never human prompts. `think` blocks are ignored by the digest.
+
+Current sessions can carry assistant text only in `context.append_loop_event` records. Older sessions can contain both that event and `agent.message.appended`. Once a non-empty loop `content.part` text is observed, the loop stream is the assistant-text source and subsequent legacy messages contribute only tool calls; this prevents double-written text from appearing twice. If no loop text is present, legacy assistant text is extracted exactly as before. Tool-call extraction from legacy messages remains active in both modes.
 
 ## What the adapter extracts
 
@@ -218,3 +221,5 @@ Expected:
 - `prompts --count` reports 5. The page and newest listing must not contain the skill body, the spliced context, the reminder-only prompt, the subagent prompt, or a duplicate of the first prompt.
 
 Live verification used Kimi Code 0.43.0 on macOS on 2026-10-28: 222 sessions were listed, 149 active and 73 archived, and a desktop session with the expected title was found by `search`, opened with `show`, and counted with `prompts --count` without modifying the store.
+
+Live re-verification on macOS on 2026-12-07 covered 324 main wire transcripts without copying session content or identifiers: 196 loop-only sessions, 114 dual-written sessions, and 14 sessions without assistant text. Every loop-only session yielded assistant text after the compatibility fix, and every session with loop text matched loop-only extraction without legacy duplicates. Synthetic tests also cover legacy-only, loop-only with and without `min_protocol_version`, and both dual-write orderings.

@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: fms-linux-x86_64.tar.gz
+            bin: fms
+            mcp_bin: find-my-session
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            archive: fms-linux-aarch64.tar.gz
+            bin: fms
+            mcp_bin: find-my-session
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: fms-macos-aarch64.tar.gz
+            bin: fms
+            mcp_bin: find-my-session
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            archive: fms-macos-x86_64.tar.gz
+            bin: fms
+            mcp_bin: find-my-session
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: fms-windows-x86_64.zip
+            bin: fms.exe
+            mcp_bin: find-my-session.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install cross-compilation linker (Linux aarch64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+          echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+
+      - name: Check tag matches workspace version
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")"
+          echo "tag=${TAG_VERSION} pkg=${PKG_VERSION}"
+          test "${TAG_VERSION}" = "${PKG_VERSION}"
+
+      - name: Build release binaries
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package binary archive
+        shell: bash
+        run: |
+          mkdir -p release-assets stage
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" stage/
+          cp "target/${{ matrix.target }}/release/${{ matrix.mcp_bin }}" stage/
+          if [[ "${{ matrix.archive }}" == *.zip ]]; then
+            python3 -c "import shutil; shutil.make_archive('release-assets/${{ matrix.archive }}'[:-4], 'zip', 'stage')"
+          else
+            tar -czf "release-assets/${{ matrix.archive }}" -C stage .
+          fi
+
+      - name: Package bundled skill (native host target)
+        if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          python3 tools/package_skill.py --bundle-binary --binary "target/${{ matrix.target }}/release/${{ matrix.bin }}"
+          cp dist/find-my-session-skill-bundled.zip "release-assets/find-my-session-skill-${{ matrix.target }}.zip"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ matrix.target }}
+          path: release-assets/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-assets
+          merge-multiple: true
+
+      - name: Check out for skill zip
+        uses: actions/checkout@v4
+
+      - name: Build portable skill zip & checksums
+        run: |
+          python3 tools/package_skill.py
+          cp dist/find-my-session-skill.zip all-assets/
+          cd all-assets
+          sha256sum * > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "find-my-session-by-rust ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            all-assets/*

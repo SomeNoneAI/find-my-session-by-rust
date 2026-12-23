@@ -1,6 +1,6 @@
 # AGENTS.md — find-my-session-by-rust
 
-`find-my-session-by-rust` is the pure-Rust port of the non-UI core of `../find-my-session` (CLI, MCP stdio server, 22 coding-agent harness adapters, and Agent Skill support). Web UI (`fms_ui`) is explicitly excluded.
+`find-my-session-by-rust` is the pure-Rust port of the non-UI core of `../find-my-session` (CLI, MCP stdio server, 23 coding-agent harness adapters, live status API, and Agent Skill support). Web UI (`fms_ui`) is explicitly excluded.
 
 ## Reference Repository (Read-Only)
 
